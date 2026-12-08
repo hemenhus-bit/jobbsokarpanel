@@ -38,7 +38,7 @@ MUNICIPALITIES = ["0580", "0581", "0583"]
 
 def fetch_platsbanken_jobs():
     """Hämtar annonser publicerade senaste 24 timmarna från Arbetsförmedlingens JobSearch API."""
-    published_after = (datetime.now(timezone.utc) - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%S")
+    published_after = (datetime.now(timezone.utc) - timedelta(days=14)).strftime("%Y-%m-%dT%H:%M:%S")
     url = "https://jobsearch.api.jobtechdev.se/search"
     found = {}
 
