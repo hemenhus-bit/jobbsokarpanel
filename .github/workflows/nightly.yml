@@ -2,9 +2,8 @@ name: Nattlig jobbsökning
 
 on:
   schedule:
-    # Måndag-fredag kl. 05:30 UTC (06:30 svensk vintertid / 07:30 sommartid)
     - cron: '30 5 * * 1-5'
-  workflow_dispatch: # Gör att du kan klicka "Run workflow" manuellt för att testa direkt
+  workflow_dispatch:
 
 jobs:
   run-job-search:
@@ -21,7 +20,7 @@ jobs:
       - name: Installera beroenden
         run: pip install -r requirements.txt
 
-    - name: Kör nattlig jobbsökning
+      - name: Kör nattlig jobbsökning
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
