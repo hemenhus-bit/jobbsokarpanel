@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 from datetime import datetime, timedelta, timezone
@@ -10,6 +11,7 @@ from google.genai import types
 SUPABASE_URL = os.environ["SUPABASE_URL"]
 SUPABASE_SERVICE_KEY = os.environ["SUPABASE_SERVICE_KEY"]
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
+SERPAPI_KEY = os.environ.get("SERPAPI_KEY", "").strip()  # Valfritt: för LinkedIn, Indeed m.fl.
 
 PROFILE = """
 Sökta roller: Rektor (förskola/skola), biträdande rektor, enhetschef/verksamhetschef
@@ -20,7 +22,7 @@ Utbildning: Rektorsprogrammet (Karlstads universitet 2022-2024), Förskollärare
 Kärnkompetenser: Strategiskt och pedagogiskt ledarskap, personal- och arbetsmiljöansvar,
 budget- och ekonomistyrning, systematiskt kvalitetsarbete, verksamhets- och förändringsutveckling,
 skoljuridik och myndighetsutövning samt styrning i politiskt styrd organisation.
-Önskad geografi: Linköping, Norrköping, Motala samt distansjobb i Sverige.
+Önskad geografi: Linköping, Norrköping, Motala (med omnejd) samt distansjobb i Sverige.
 """
 
 SEARCH_QUERIES = [
@@ -32,12 +34,12 @@ SEARCH_QUERIES = [
     "utvecklingsledare förskola",
 ]
 
-# Kommunkoder: Linköping (0580), Norrköping (0581), Motala (0583)
-MUNICIPALITIES = ["0580", "0581", "0583"]
+# Linköping (0580), Norrköping (0581), Motala (0583), Mjölby (0586), Finspång (0562), Åtvidaberg (0561)
+MUNICIPALITIES = ["0580", "0581", "0583", "0586", "0562", "0561"]
 
 
 def fetch_platsbanken_jobs():
-    """Hämtar annonser publicerade senaste 24 timmarna från Arbetsförmedlingens JobSearch API."""
+    """Hämtar annonser publicerade senaste 14 dagarna från Arbetsförmedlingens JobSearch API."""
     published_after = (datetime.now(timezone.utc) - timedelta(days=14)).strftime("%Y-%m-%dT%H:%M:%S")
     url = "https://jobsearch.api.jobtechdev.se/search"
     found = {}
@@ -72,6 +74,63 @@ def fetch_platsbanken_jobs():
                     "sista_ansokningsdag": deadline[:10] if deadline else None,
                     "beskrivning": ((hit.get("description") or {}).get("text") or "")[:1500],
                 }
+
+    return list(found.values())
+
+
+def fetch_google_jobs():
+    """Hämtar annonser från LinkedIn, Indeed, Offentliga jobb m.fl. via SerpApi (Google Jobs)."""
+    if not SERPAPI_KEY:
+        print("Ingen SERPAPI_KEY angiven – hoppar över Google Jobs/LinkedIn.")
+        return []
+
+    google_queries = [
+        "rektor förskola Linköping",
+        "rektor Norrköping",
+        "rektor Motala",
+        "enhetschef utbildning Linköping",
+        "utvecklingsledare förskola distans Sverige",
+    ]
+
+    found = {}
+    url = "https://serpapi.com/search.json"
+
+    for q in google_queries:
+        params = {
+            "engine": "google_jobs",
+            "q": q,
+            "hl": "sv",
+            "gl": "se",
+            "api_key": SERPAPI_KEY,
+        }
+        try:
+            resp = requests.get(url, params=params, timeout=20)
+            resp.raise_for_status()
+            for hit in resp.json().get("jobs_results", []):
+                title = (hit.get("title") or "").strip()
+                company = (hit.get("company_name") or "Okänd arbetsgivare").strip()
+                location = (hit.get("location") or "Sverige").strip()
+                apply_options = hit.get("apply_options") or []
+                link = apply_options[0].get("link") if apply_options else hit.get("share_link", "")
+                if not title or not link:
+                    continue
+
+                raw_id = hit.get("job_id") or f"{title}_{company}_{location}"
+                short_hash = hashlib.md5(raw_id.encode("utf-8")).hexdigest()[:16]
+                ext_id = f"gj_{short_hash}"
+
+                if ext_id not in found:
+                    found[ext_id] = {
+                        "external_id": ext_id,
+                        "titel": title,
+                        "arbetsgivare": company,
+                        "ort": location,
+                        "lank": link,
+                        "sista_ansokningsdag": None,
+                        "beskrivning": (hit.get("description") or "")[:1500],
+                    }
+        except Exception as e:
+            print(f"Varning vid Google Jobs-sökning '{q}': {e}")
 
     return list(found.values())
 
@@ -147,16 +206,29 @@ def main():
     supabase = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
 
     print("Hämtar annonser från Platsbanken...")
-    jobs = fetch_platsbanken_jobs()
-    print(f"Hittade {len(jobs)} unika annonser senaste dygnet.")
+    pb_jobs = fetch_platsbanken_jobs()
+    print(f"Hittade {len(pb_jobs)} annonser på Platsbanken.")
 
-    if not jobs:
+    print("Hämtar annonser från Google Jobs (LinkedIn, Indeed m.fl.)...")
+    gj_jobs = fetch_google_jobs()
+    print(f"Hittade {len(gj_jobs)} annonser via Google Jobs.")
+
+    # Slå ihop och ta bort dubbletter på titel + arbetsgivare
+    all_jobs = []
+    seen_pairs = set()
+    for j in pb_jobs + gj_jobs:
+        pair = (j["titel"].lower(), j["arbetsgivare"].lower())
+        if pair not in seen_pairs:
+            seen_pairs.add(pair)
+            all_jobs.append(j)
+
+    if not all_jobs:
         print("Inga nya träffar.")
         return
 
     existing = supabase.table("jobs").select("external_id").execute()
     existing_ids = {row["external_id"] for row in existing.data}
-    new_jobs = [j for j in jobs if j["external_id"] not in existing_ids]
+    new_jobs = [j for j in all_jobs if j["external_id"] not in existing_ids]
     print(f"{len(new_jobs)} nya annonser efter dubblettkontroll.")
 
     if not new_jobs:
