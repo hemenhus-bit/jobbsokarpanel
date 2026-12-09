@@ -26,36 +26,33 @@ Sökta roller:
 
 Erfarenhet: Över 15 år inom förskolans verksamhet, varav 5 år som rektor i kommunal förskola
 med personal-, budget- och arbetsmiljöansvar för 35 medarbetare.
-Utbildning: Rektorsprogrammet (Karlstads universitet 2022-2024), Förskollärarexamen (2009-2012).
+Utbildning: Rektorsprogrammet (Karlstads universitet 2022-2024), Förskollärarexamen (Stockholms universitet och Linköpings universitet 2009-2012).
 Kärnkompetenser: Strategiskt och pedagogiskt ledarskap, personal- och arbetsmiljöansvar,
 budget- och ekonomistyrning, systematiskt kvalitetsarbete, verksamhets- och förändringsutveckling,
 skoljuridik och myndighetsutövning samt styrning i politiskt styrd organisation.
-Önskad geografi: Hela Östergötlands län samt relevanta hybrid- och distansjobb i Sverige.
+Önskad geografi: Hela Östergötlands län (utgår från Linköping/Vreta kloster) samt relevanta hybrid- och distansjobb i Sverige.
 """
 
 SEARCH_QUERIES = [
-    "rektor förskola",
+    "rektor",
     "biträdande rektor",
-    "verksamhetschef",
+    "verksamhetschef skola",
     "verksamhetschef förskola",
     "områdeschef skola",
     "områdeschef utbildning",
     "enhetschef utbildning",
-    "verksamhetsutvecklare ",
+    "verksamhetsutvecklare skola",
     "kvalitetsstrateg skola",
     "kvalitetsledare skola",
     "utvecklingsledare förskola",
     "utbildningsledare",
-    "verksamhetschef",
+    "utredare skola",
     "undervisningsråd",
     "ombudsman skola",
     "förhandlare skola",
 ]
 
-# Alla 13 kommuner i Östergötlands län:
-# Ödeshög (0509), Ydre (0512), Kinda (0513), Boxholm (0560), Åtvidaberg (0561),
-# Finspång (0562), Valdemarsvik (0563), Linköping (0580), Norrköping (0581),
-# Söderköping (0582), Motala (0583), Vadstena (0584), Mjölby (0586)
+# Alla 13 kommuner i Östergötlands län
 MUNICIPALITIES = [
     "0509", "0512", "0513", "0560", "0561", "0562", "0563",
     "0580", "0581", "0582", "0583", "0584", "0586",
@@ -97,7 +94,7 @@ def fetch_platsbanken_jobs():
                         "ort": (hit.get("workplace_address") or {}).get("municipality") or "Distans / Sverige",
                         "lank": hit.get("webpage_url") or f"https://arbetsformedlingen.se/platsbanken/annonser/{job_id}",
                         "sista_ansokningsdag": deadline[:10] if deadline else None,
-                        "beskrivning": ((hit.get("description") or {}).get("text") or "")[:1500],
+                        "beskrivning": ((hit.get("description") or {}).get("text") or "")[:2500],
                     }
             except Exception as e:
                 print(f"Varning vid Platsbanken-sökning '{q}': {e}")
@@ -106,14 +103,13 @@ def fetch_platsbanken_jobs():
 
 
 def fetch_web_jobs():
-    """Hämtar färska svenska annonser från LinkedIn, Offentliga jobb och Indeed via SerpApi (Google Search)."""
+    """Hämtar färska svenska annonser från LinkedIn, Offentliga jobb och Indeed via SerpApi."""
     if not SERPAPI_KEY:
         print("Ingen SERPAPI_KEY angiven – hoppar över externa jobbsajter.")
         return []
 
     site_filter = "(site:se.linkedin.com/jobs OR site:offentligajobb.se OR site:se.indeed.com)"
 
-    # 8 breda sökningar/vardag (~176/månad) inom gratisgränsen på 250/månad
     web_queries = [
         ("rektor Östergötland", "Östergötland"),
         ("(verksamhetschef OR områdeschef) (skola OR förskola OR utbildning) Östergötland", "Östergötland"),
@@ -134,7 +130,7 @@ def fetch_web_jobs():
             "q": f"{site_filter} {q}",
             "hl": "sv",
             "gl": "se",
-            "tbs": "qdr:m",  # Endast träffar från senaste månaden
+            "tbs": "qdr:m",
             "num": 10,
             "api_key": SERPAPI_KEY,
         }
@@ -161,7 +157,7 @@ def fetch_web_jobs():
                         "ort": default_location,
                         "lank": link,
                         "sista_ansokningsdag": None,
-                        "beskrivning": snippet[:1500],
+                        "beskrivning": snippet[:2500],
                     }
         except Exception as e:
             print(f"Varning vid webbsökning '{q}': {e}")
@@ -169,12 +165,33 @@ def fetch_web_jobs():
     return list(found.values())
 
 
-def score_jobs_with_gemini(jobs):
-    """Betygsätter annonserna 1-5 mot profilen i omgångar om 25, med automatiskt nytt försök vid 503."""
+def call_gemini_json(client, prompt, temperature=0.3):
+    """Anropar Gemini med automatiskt nytt försök vid tillfällig överbelastning (503)."""
+    for attempt in range(1, 5):
+        try:
+            response = client.models.generate_content(
+                model="gemini-3.5-flash-lite",
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    temperature=temperature,
+                ),
+            )
+            return json.loads(response.text)
+        except Exception as e:
+            wait_sec = attempt * 8
+            print(f"Varning vid Gemini-anrop (försök {attempt}/4): {e}")
+            if attempt < 4:
+                print(f"Väntar {wait_sec} sekunder och försöker igen...")
+                time.sleep(wait_sec)
+    return None
+
+
+def score_jobs_with_gemini(client, jobs):
+    """Betygsätter annonserna 1-5 mot profilen i omgångar om 25."""
     if not jobs:
         return []
 
-    client = genai.Client(api_key=GEMINI_API_KEY)
     score_map = {}
     batch_size = 25
 
@@ -186,7 +203,7 @@ def score_jobs_with_gemini(jobs):
                 "titel": j["titel"],
                 "arbetsgivare": j["arbetsgivare"],
                 "ort": j["ort"],
-                "beskrivning": j["beskrivning"],
+                "beskrivning": j["beskrivning"][:1500],
             }
             for j in batch
         ]
@@ -205,27 +222,10 @@ ANNONSER:
 Svara ENDAST med en JSON-lista med objekt på formen:
 [{{"external_id": "...", "betyg": 4, "motivering": "..."}}]
 """
-
-        for attempt in range(1, 5):
-            try:
-                response = client.models.generate_content(
-                    model="gemini-3.5-flash-lite",
-                    contents=prompt,
-                    config=types.GenerateContentConfig(
-                        response_mime_type="application/json",
-                        temperature=0.2,
-                    ),
-                )
-                scores = json.loads(response.text)
-                for item in scores:
-                    score_map[item["external_id"]] = item
-                break
-            except Exception as e:
-                wait_sec = attempt * 8
-                print(f"Varning vid Gemini-betygsättning (omgång {i // batch_size + 1}, försök {attempt}/4): {e}")
-                if attempt < 4:
-                    print(f"Väntar {wait_sec} sekunder och försöker igen...")
-                    time.sleep(wait_sec)
+        scores = call_gemini_json(client, prompt, temperature=0.2)
+        if scores:
+            for item in scores:
+                score_map[item["external_id"]] = item
 
     ranked = []
     for j in jobs:
@@ -241,6 +241,7 @@ Svara ENDAST med en JSON-lista med objekt på formen:
                 "ort": j["ort"],
                 "lank": j["lank"],
                 "sista_ansokningsdag": j["sista_ansokningsdag"],
+                "beskrivning": j["beskrivning"],
                 "betyg": betyg,
                 "motivering": s["motivering"].strip(),
                 "status": "Ny",
@@ -251,8 +252,61 @@ Svara ENDAST med en JSON-lista med objekt på formen:
     return ranked[:20]
 
 
+def generate_missing_drafts(supabase, client):
+    """Skapar anpassat personligt brev & CV-tips för toppmatchningar (betyg 4-5) som ännu saknar utkast."""
+    res = (
+        supabase.table("jobs")
+        .select("id, titel, arbetsgivare, ort, motivering, beskrivning, personligt_brev")
+        .gte("betyg", 4)
+        .execute()
+    )
+
+    pending = [
+        row for row in (res.data or [])
+        if not (row.get("personligt_brev") or "").strip()
+    ][:15]  # Max 15 per körning så skriptet går snabbt
+
+    if not pending:
+        print("Alla toppmatchningar har redan personligt brev och CV-anpassning.")
+        return
+
+    print(f"Skapar anpassat personligt brev & CV-förslag för {len(pending)} toppmatchningar...")
+
+    for job in pending:
+        ad_text = (job.get("beskrivning") or "").strip() or (job.get("motivering") or "")
+        prompt = f"""
+Du är en erfaren karriärcoach inom svensk skola och offentlig sektor.
+Skriv två skräddarsydda texter på naturlig, varm och professionell svenska för kandidaten nedan, direkt anpassade till den utannonserade tjänsten.
+
+KANDIDATPROFIL:
+{PROFILE}
+
+UTANNONSERAD TJÄNST:
+Titel: {job.get("titel")}
+Arbetsgivare: {job.get("arbetsgivare")}
+Ort: {job.get("ort")}
+Annonstext / info: {ad_text}
+
+Svara ENDAST med ett JSON-objekt med exakt två nycklar:
+1. "personligt_brev": Ett komplett, välskrivet personligt brev (ca 250–320 ord) med hälsningsfras, 3–4 tydliga stycken som kopplar kandidatens erfarenhet direkt till tjänsten, och en professionell avslutning. Undvik klyschor.
+2. "cv_anpassning": En strukturerad guide i ren text (använd radbrytningar och punktlistor med •) som innehåller:
+   - RUBRIK & PROFILTEXT: En färdig, skräddarsydd sammanfattning (3–4 meningar) att lägga högst upp i CV:t för just den här tjänsten.
+   - LYFT FRAM EXTRA: 4 konkreta punkter/erfarenheter från kandidatens bakgrund att betona i CV:t.
+   - NYCKELORD ATT FÅ MED: 6–8 viktiga nyckelord från annonsen/rollen att väva in i CV:t.
+"""
+        result = call_gemini_json(client, prompt, temperature=0.4)
+        if result and result.get("personligt_brev"):
+            supabase.table("jobs").update({
+                "personligt_brev": str(result.get("personligt_brev", "")).strip(),
+                "cv_anpassning": str(result.get("cv_anpassning", "")).strip(),
+            }).eq("id", job["id"]).execute()
+            print(f"  ✓ Sparade utkast för: {job.get('titel')}")
+            time.sleep(1)
+
+
 def main():
     supabase = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
+    gemini_client = genai.Client(api_key=GEMINI_API_KEY)
 
     print("Hämtar annonser från Platsbanken (hela Östergötland + distans)...")
     pb_jobs = fetch_platsbanken_jobs()
@@ -262,7 +316,6 @@ def main():
     web_jobs = fetch_web_jobs()
     print(f"Hittade {len(web_jobs)} träffar via externa jobbsajter.")
 
-    # Slå ihop och ta bort dubbletter på titel + arbetsgivare
     all_jobs = []
     seen_pairs = set()
     for j in pb_jobs + web_jobs:
@@ -271,27 +324,24 @@ def main():
             seen_pairs.add(pair)
             all_jobs.append(j)
 
-    if not all_jobs:
-        print("Inga nya träffar.")
-        return
+    if all_jobs:
+        existing = supabase.table("jobs").select("external_id").execute()
+        existing_ids = {row["external_id"] for row in existing.data}
+        new_jobs = [j for j in all_jobs if j["external_id"] not in existing_ids]
+        print(f"{len(new_jobs)} nya annonser efter dubblettkontroll.")
 
-    existing = supabase.table("jobs").select("external_id").execute()
-    existing_ids = {row["external_id"] for row in existing.data}
-    new_jobs = [j for j in all_jobs if j["external_id"] not in existing_ids]
-    print(f"{len(new_jobs)} nya annonser efter dubblettkontroll.")
+        if new_jobs:
+            print("Betygsätter med Gemini...")
+            top_jobs = score_jobs_with_gemini(gemini_client, new_jobs)
+            print(f"Sparar {len(top_jobs)} toppmatchningar i Supabase...")
+            if top_jobs:
+                supabase.table("jobs").upsert(top_jobs, on_conflict="external_id").execute()
+            else:
+                print("Inga nya annonser nådde betyg 3 eller högre.")
 
-    if not new_jobs:
-        return
-
-    print("Betygsätter med Gemini...")
-    top_jobs = score_jobs_with_gemini(new_jobs)
-    print(f"Sparar {len(top_jobs)} toppmatchningar i Supabase...")
-
-    if top_jobs:
-        supabase.table("jobs").upsert(top_jobs, on_conflict="external_id").execute()
-        print("Klart!")
-    else:
-        print("Inga annonser nådde betyg 3 eller högre.")
+    # Skapa personligt brev och CV-anpassning för alla toppmatchningar (4–5) som saknar utkast
+    generate_missing_drafts(supabase, gemini_client)
+    print("Klart!")
 
 
 if __name__ == "__main__":
