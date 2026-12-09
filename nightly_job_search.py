@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import time
 from datetime import datetime, timedelta, timezone
 import requests
 from supabase import create_client
@@ -33,19 +34,19 @@ skoljuridik och myndighetsutövning samt styrning i politiskt styrd organisation
 """
 
 SEARCH_QUERIES = [
-    "rektor",
+    "rektor förskola",
     "biträdande rektor",
-    "verksamhetschef skola",
+    "verksamhetschef",
     "verksamhetschef förskola",
     "områdeschef skola",
     "områdeschef utbildning",
     "enhetschef utbildning",
-    "verksamhetsutvecklare skola",
+    "verksamhetsutvecklare ",
     "kvalitetsstrateg skola",
     "kvalitetsledare skola",
     "utvecklingsledare förskola",
     "utbildningsledare",
-    "utredare skola",
+    "verksamhetschef",
     "undervisningsråd",
     "ombudsman skola",
     "förhandlare skola",
@@ -104,69 +105,72 @@ def fetch_platsbanken_jobs():
     return list(found.values())
 
 
-def fetch_google_jobs():
-    """Hämtar annonser från LinkedIn, Indeed, Offentliga jobb m.fl. via SerpApi (Google Jobs)."""
+def fetch_web_jobs():
+    """Hämtar färska svenska annonser från LinkedIn, Offentliga jobb och Indeed via SerpApi (Google Search)."""
     if not SERPAPI_KEY:
-        print("Ingen SERPAPI_KEY angiven – hoppar över Google Jobs/LinkedIn.")
+        print("Ingen SERPAPI_KEY angiven – hoppar över externa jobbsajter.")
         return []
 
-    # 8 breda sökningar/vardag (~176/månad) för att täcka hela Östergötland + nationella/distansroller
-    google_queries = [
-        "rektor Östergötland",
-        "verksamhetschef OR områdeschef utbildning Östergötland",
-        "verksamhetsutvecklare OR kvalitetsstrateg skola Östergötland",
-        "utbildningsledare YH OR vuxenutbildning Östergötland",
-        "utredare OR undervisningsråd Skolverket OR Skolinspektionen OR SPSM",
-        "ombudsman OR förhandlare skola Sverige",
-        "utbildningsledare distans Sverige",
-        "kvalitetsstrateg OR utvecklingsledare skola distans Sverige",
+    site_filter = "(site:se.linkedin.com/jobs OR site:offentligajobb.se OR site:se.indeed.com)"
+
+    # 8 breda sökningar/vardag (~176/månad) inom gratisgränsen på 250/månad
+    web_queries = [
+        ("rektor Östergötland", "Östergötland"),
+        ("(verksamhetschef OR områdeschef) (skola OR förskola OR utbildning) Östergötland", "Östergötland"),
+        ("(verksamhetsutvecklare OR kvalitetsstrateg) skola Östergötland", "Östergötland"),
+        ("utbildningsledare (YH OR vuxenutbildning) Östergötland", "Östergötland"),
+        ("(utredare OR undervisningsråd) (Skolverket OR Skolinspektionen OR SPSM)", "Sverige / Distans"),
+        ("(ombudsman OR förhandlare) skola Sverige", "Sverige / Distans"),
+        ("utbildningsledare distans Sverige", "Distans / Sverige"),
+        ("(kvalitetsstrateg OR utvecklingsledare) skola distans Sverige", "Distans / Sverige"),
     ]
 
     found = {}
     url = "https://serpapi.com/search.json"
 
-    for q in google_queries:
+    for q, default_location in web_queries:
         params = {
-            "engine": "google_jobs",
-            "q": q,
+            "engine": "google",
+            "q": f"{site_filter} {q}",
             "hl": "sv",
             "gl": "se",
+            "tbs": "qdr:m",  # Endast träffar från senaste månaden
+            "num": 10,
             "api_key": SERPAPI_KEY,
         }
         try:
             resp = requests.get(url, params=params, timeout=20)
             resp.raise_for_status()
-            for hit in resp.json().get("jobs_results", []):
+            for hit in resp.json().get("organic_results", []):
                 title = (hit.get("title") or "").strip()
-                company = (hit.get("company_name") or "Okänd arbetsgivare").strip()
-                location = (hit.get("location") or "Sverige").strip()
-                apply_options = hit.get("apply_options") or []
-                link = apply_options[0].get("link") if apply_options else hit.get("share_link", "")
+                link = (hit.get("link") or "").strip()
+                snippet = (hit.get("snippet") or "").strip()
+                source = (hit.get("source") or "Extern annons").strip()
+
                 if not title or not link:
                     continue
 
-                raw_id = hit.get("job_id") or f"{title}_{company}_{location}"
-                short_hash = hashlib.md5(raw_id.encode("utf-8")).hexdigest()[:16]
-                ext_id = f"gj_{short_hash}"
+                short_hash = hashlib.md5(link.encode("utf-8")).hexdigest()[:16]
+                ext_id = f"web_{short_hash}"
 
                 if ext_id not in found:
                     found[ext_id] = {
                         "external_id": ext_id,
                         "titel": title,
-                        "arbetsgivare": company,
-                        "ort": location,
+                        "arbetsgivare": source,
+                        "ort": default_location,
                         "lank": link,
                         "sista_ansokningsdag": None,
-                        "beskrivning": (hit.get("description") or "")[:1500],
+                        "beskrivning": snippet[:1500],
                     }
         except Exception as e:
-            print(f"Varning vid Google Jobs-sökning '{q}': {e}")
+            print(f"Varning vid webbsökning '{q}': {e}")
 
     return list(found.values())
 
 
 def score_jobs_with_gemini(jobs):
-    """Betygsätter annonserna 1-5 mot profilen i omgångar om 25 för stabil JSON."""
+    """Betygsätter annonserna 1-5 mot profilen i omgångar om 25, med automatiskt nytt försök vid 503."""
     if not jobs:
         return []
 
@@ -190,7 +194,7 @@ def score_jobs_with_gemini(jobs):
         prompt = f"""
 Du är en rekryteringsassistent. Bedöm hur väl varje jobbannons nedan matchar kandidatens profil.
 Ge varje jobb ett betyg 1-5 (5 = perfekt matchning) och en kort motivering på exakt en mening på svenska.
-Var noggrann med att inte ge höga betyg till helt irrelevanta roller (t.ex. tekniska roller utan koppling till skola/utbildning/ledning).
+Var noggrann med att ge betyg 1-2 till sidor som bara är generella söksidor/listor (inte en specifik tjänst) eller helt irrelevanta roller.
 
 KANDIDATPROFIL:
 {PROFILE}
@@ -202,20 +206,26 @@ Svara ENDAST med en JSON-lista med objekt på formen:
 [{{"external_id": "...", "betyg": 4, "motivering": "..."}}]
 """
 
-        try:
-            response = client.models.generate_content(
-                model="gemini-3.5-flash-lite",
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    temperature=0.2,
-                ),
-            )
-            scores = json.loads(response.text)
-            for item in scores:
-                score_map[item["external_id"]] = item
-        except Exception as e:
-            print(f"Varning vid Gemini-betygsättning av omgång {i // batch_size + 1}: {e}")
+        for attempt in range(1, 5):
+            try:
+                response = client.models.generate_content(
+                    model="gemini-3.5-flash-lite",
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        temperature=0.2,
+                    ),
+                )
+                scores = json.loads(response.text)
+                for item in scores:
+                    score_map[item["external_id"]] = item
+                break
+            except Exception as e:
+                wait_sec = attempt * 8
+                print(f"Varning vid Gemini-betygsättning (omgång {i // batch_size + 1}, försök {attempt}/4): {e}")
+                if attempt < 4:
+                    print(f"Väntar {wait_sec} sekunder och försöker igen...")
+                    time.sleep(wait_sec)
 
     ranked = []
     for j in jobs:
@@ -248,14 +258,14 @@ def main():
     pb_jobs = fetch_platsbanken_jobs()
     print(f"Hittade {len(pb_jobs)} annonser på Platsbanken.")
 
-    print("Hämtar annonser från Google Jobs (LinkedIn, Indeed m.fl.)...")
-    gj_jobs = fetch_google_jobs()
-    print(f"Hittade {len(gj_jobs)} annonser via Google Jobs.")
+    print("Hämtar annonser från LinkedIn, Offentliga jobb och Indeed (via SerpApi)...")
+    web_jobs = fetch_web_jobs()
+    print(f"Hittade {len(web_jobs)} träffar via externa jobbsajter.")
 
     # Slå ihop och ta bort dubbletter på titel + arbetsgivare
     all_jobs = []
     seen_pairs = set()
-    for j in pb_jobs + gj_jobs:
+    for j in pb_jobs + web_jobs:
         pair = (j["titel"].lower(), j["arbetsgivare"].lower())
         if pair not in seen_pairs:
             seen_pairs.add(pair)
