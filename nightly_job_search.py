@@ -11,31 +11,54 @@ from google.genai import types
 SUPABASE_URL = os.environ["SUPABASE_URL"]
 SUPABASE_SERVICE_KEY = os.environ["SUPABASE_SERVICE_KEY"]
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
-SERPAPI_KEY = os.environ.get("SERPAPI_KEY", "").strip()  # Valfritt: för LinkedIn, Indeed m.fl.
+SERPAPI_KEY = os.environ.get("SERPAPI_KEY", "").strip()
 
 PROFILE = """
-Sökta roller: Rektor (förskola/skola), biträdande rektor, enhetschef/verksamhetschef
-inom utbildning eller offentlig förvaltning, kvalitetsledare eller utvecklingsledare inom skolsektorn.
+Sökta roller:
+- Verksamhetschef eller områdeschef (leder andra rektorer, strategiskt arbete med budget, kvalitet och styrning i kommun eller hos fristående huvudman).
+- Rektor (förskola, grundskola eller anpassad grundskola) och biträdande rektor.
+- Enhetschef inom utbildning eller offentlig förvaltning.
+- Verksamhetsutvecklare, kvalitetsstrateg, kvalitetsledare eller utvecklingsledare på förvaltningsnivå (skolutveckling, analys, uppföljning).
+- Utbildningsledare på yrkeshögskola (YH) eller vuxenutbildning (planering, kvalitet, samverkan med arbetsliv och anordnare).
+- Utredare eller undervisningsråd på myndigheter som Skolverket, Skolinspektionen och SPSM (tillsyn, nationella uppdrag, stödmaterial, policyutveckling).
+- Ombudsman eller förhandlare hos fackförbund eller arbetsgivarorganisationer som Sveriges Skolledare, Sveriges Lärare, Almega och SKR.
+
 Erfarenhet: Över 15 år inom förskolans verksamhet, varav 5 år som rektor i kommunal förskola
 med personal-, budget- och arbetsmiljöansvar för 35 medarbetare.
 Utbildning: Rektorsprogrammet (Karlstads universitet 2022-2024), Förskollärarexamen (2009-2012).
 Kärnkompetenser: Strategiskt och pedagogiskt ledarskap, personal- och arbetsmiljöansvar,
 budget- och ekonomistyrning, systematiskt kvalitetsarbete, verksamhets- och förändringsutveckling,
 skoljuridik och myndighetsutövning samt styrning i politiskt styrd organisation.
-Önskad geografi: Linköping, Norrköping, Motala (med omnejd) samt distansjobb i Sverige.
+Önskad geografi: Hela Östergötlands län samt relevanta hybrid- och distansjobb i Sverige.
 """
 
 SEARCH_QUERIES = [
     "rektor",
     "biträdande rektor",
-    "enhetschef utbildning",
+    "verksamhetschef skola",
     "verksamhetschef förskola",
+    "områdeschef skola",
+    "områdeschef utbildning",
+    "enhetschef utbildning",
+    "verksamhetsutvecklare skola",
+    "kvalitetsstrateg skola",
     "kvalitetsledare skola",
     "utvecklingsledare förskola",
+    "utbildningsledare",
+    "utredare skola",
+    "undervisningsråd",
+    "ombudsman skola",
+    "förhandlare skola",
 ]
 
-# Linköping (0580), Norrköping (0581), Motala (0583), Mjölby (0586), Finspång (0562), Åtvidaberg (0561)
-MUNICIPALITIES = ["0580", "0581", "0583", "0586", "0562", "0561"]
+# Alla 13 kommuner i Östergötlands län:
+# Ödeshög (0509), Ydre (0512), Kinda (0513), Boxholm (0560), Åtvidaberg (0561),
+# Finspång (0562), Valdemarsvik (0563), Linköping (0580), Norrköping (0581),
+# Söderköping (0582), Motala (0583), Vadstena (0584), Mjölby (0586)
+MUNICIPALITIES = [
+    "0509", "0512", "0513", "0560", "0561", "0562", "0563",
+    "0580", "0581", "0582", "0583", "0584", "0586",
+]
 
 
 def fetch_platsbanken_jobs():
@@ -58,22 +81,25 @@ def fetch_platsbanken_jobs():
         }
 
         for params in (params_local, params_remote):
-            resp = requests.get(url, params=params, timeout=20)
-            resp.raise_for_status()
-            for hit in resp.json().get("hits", []):
-                job_id = str(hit.get("id"))
-                if job_id in found:
-                    continue
-                deadline = hit.get("application_deadline")
-                found[job_id] = {
-                    "external_id": f"pb_{job_id}",
-                    "titel": hit.get("headline", "").strip(),
-                    "arbetsgivare": (hit.get("employer") or {}).get("name", "Okänd arbetsgivare").strip(),
-                    "ort": (hit.get("workplace_address") or {}).get("municipality") or "Distans / Sverige",
-                    "lank": hit.get("webpage_url") or f"https://arbetsformedlingen.se/platsbanken/annonser/{job_id}",
-                    "sista_ansokningsdag": deadline[:10] if deadline else None,
-                    "beskrivning": ((hit.get("description") or {}).get("text") or "")[:1500],
-                }
+            try:
+                resp = requests.get(url, params=params, timeout=20)
+                resp.raise_for_status()
+                for hit in resp.json().get("hits", []):
+                    job_id = str(hit.get("id"))
+                    if job_id in found:
+                        continue
+                    deadline = hit.get("application_deadline")
+                    found[job_id] = {
+                        "external_id": f"pb_{job_id}",
+                        "titel": hit.get("headline", "").strip(),
+                        "arbetsgivare": (hit.get("employer") or {}).get("name", "Okänd arbetsgivare").strip(),
+                        "ort": (hit.get("workplace_address") or {}).get("municipality") or "Distans / Sverige",
+                        "lank": hit.get("webpage_url") or f"https://arbetsformedlingen.se/platsbanken/annonser/{job_id}",
+                        "sista_ansokningsdag": deadline[:10] if deadline else None,
+                        "beskrivning": ((hit.get("description") or {}).get("text") or "")[:1500],
+                    }
+            except Exception as e:
+                print(f"Varning vid Platsbanken-sökning '{q}': {e}")
 
     return list(found.values())
 
@@ -84,12 +110,16 @@ def fetch_google_jobs():
         print("Ingen SERPAPI_KEY angiven – hoppar över Google Jobs/LinkedIn.")
         return []
 
+    # 8 breda sökningar/vardag (~176/månad) för att täcka hela Östergötland + nationella/distansroller
     google_queries = [
-        "rektor förskola Linköping",
-        "rektor Norrköping",
-        "rektor Motala",
-        "enhetschef utbildning Linköping",
-        "utvecklingsledare förskola distans Sverige",
+        "rektor Östergötland",
+        "verksamhetschef OR områdeschef utbildning Östergötland",
+        "verksamhetsutvecklare OR kvalitetsstrateg skola Östergötland",
+        "utbildningsledare YH OR vuxenutbildning Östergötland",
+        "utredare OR undervisningsråd Skolverket OR Skolinspektionen OR SPSM",
+        "ombudsman OR förhandlare skola Sverige",
+        "utbildningsledare distans Sverige",
+        "kvalitetsstrateg OR utvecklingsledare skola distans Sverige",
     ]
 
     found = {}
@@ -136,25 +166,31 @@ def fetch_google_jobs():
 
 
 def score_jobs_with_gemini(jobs):
-    """Betygsätter annonserna 1-5 mot profilen och returnerar strukturerad JSON."""
+    """Betygsätter annonserna 1-5 mot profilen i omgångar om 25 för stabil JSON."""
     if not jobs:
         return []
 
     client = genai.Client(api_key=GEMINI_API_KEY)
-    compact_jobs = [
-        {
-            "external_id": j["external_id"],
-            "titel": j["titel"],
-            "arbetsgivare": j["arbetsgivare"],
-            "ort": j["ort"],
-            "beskrivning": j["beskrivning"],
-        }
-        for j in jobs
-    ]
+    score_map = {}
+    batch_size = 25
 
-    prompt = f"""
+    for i in range(0, len(jobs), batch_size):
+        batch = jobs[i:i + batch_size]
+        compact_jobs = [
+            {
+                "external_id": j["external_id"],
+                "titel": j["titel"],
+                "arbetsgivare": j["arbetsgivare"],
+                "ort": j["ort"],
+                "beskrivning": j["beskrivning"],
+            }
+            for j in batch
+        ]
+
+        prompt = f"""
 Du är en rekryteringsassistent. Bedöm hur väl varje jobbannons nedan matchar kandidatens profil.
 Ge varje jobb ett betyg 1-5 (5 = perfekt matchning) och en kort motivering på exakt en mening på svenska.
+Var noggrann med att inte ge höga betyg till helt irrelevanta roller (t.ex. tekniska roller utan koppling till skola/utbildning/ledning).
 
 KANDIDATPROFIL:
 {PROFILE}
@@ -166,17 +202,20 @@ Svara ENDAST med en JSON-lista med objekt på formen:
 [{{"external_id": "...", "betyg": 4, "motivering": "..."}}]
 """
 
-    response = client.models.generate_content(
-        model="gemini-3.5-flash-lite",
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            temperature=0.2,
-        ),
-    )
-
-    scores = json.loads(response.text)
-    score_map = {item["external_id"]: item for item in scores}
+        try:
+            response = client.models.generate_content(
+                model="gemini-3.5-flash-lite",
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    temperature=0.2,
+                ),
+            )
+            scores = json.loads(response.text)
+            for item in scores:
+                score_map[item["external_id"]] = item
+        except Exception as e:
+            print(f"Varning vid Gemini-betygsättning av omgång {i // batch_size + 1}: {e}")
 
     ranked = []
     for j in jobs:
@@ -199,13 +238,13 @@ Svara ENDAST med en JSON-lista med objekt på formen:
             })
 
     ranked.sort(key=lambda x: x["betyg"], reverse=True)
-    return ranked[:10]
+    return ranked[:20]
 
 
 def main():
     supabase = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
 
-    print("Hämtar annonser från Platsbanken...")
+    print("Hämtar annonser från Platsbanken (hela Östergötland + distans)...")
     pb_jobs = fetch_platsbanken_jobs()
     print(f"Hittade {len(pb_jobs)} annonser på Platsbanken.")
 
