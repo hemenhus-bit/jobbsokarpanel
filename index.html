@@ -43,9 +43,8 @@
     </div>
   </nav>
 
-  <!-- Hero-sektion med nätverksmönster -->
+  <!-- Hero-sektion -->
   <header class="hero-bg relative overflow-hidden border-b border-white/10">
-    <!-- Diskret geometriskt nätverk i bakgrunden -->
     <svg class="absolute inset-0 w-full h-full opacity-20 pointer-events-none" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid slice" viewBox="0 0 1200 500">
       <g stroke="#ffffff" stroke-width="0.7" fill="#ffffff">
         <line x1="80" y1="90" x2="240" y2="160" />
@@ -86,7 +85,7 @@
         </button>
       </div>
 
-      <!-- Klickbara mörka översiktskort (som på bilden) -->
+      <!-- Klickbara översiktskort -->
       <section class="mt-12 grid grid-cols-2 lg:grid-cols-4 gap-4 text-left">
         <button type="button" id="cardTotal" class="stat-card group bg-[#1a2124]/90 hover:bg-[#20292d] border border-white/10 hover:border-[#74d678]/60 rounded-lg p-5 flex items-center gap-4 transition shadow-lg cursor-pointer">
           <div class="w-11 h-11 rounded-full bg-[#74d678]/15 text-[#74d678] flex items-center justify-center shrink-0">
@@ -139,7 +138,7 @@
     </div>
   </header>
 
-  <!-- Huvudinnehåll: Filter & Jobblista -->
+  <!-- Huvudinnehåll -->
   <div class="max-w-6xl mx-auto px-4 sm:px-6 py-8">
     <!-- Filter -->
     <section class="bg-[#1a2124] p-4 rounded-xl border border-white/10 shadow-md mb-6 grid grid-cols-1 sm:grid-cols-4 gap-3">
@@ -164,13 +163,64 @@
       </select>
     </section>
 
-    <!-- Statusmeddelande -->
     <div id="statusMsg" class="hidden mb-4 p-3 rounded-lg text-sm"></div>
 
-    <!-- Jobblista -->
     <main id="jobsContainer" class="space-y-4 scroll-mt-20">
       <p class="text-center text-slate-400 py-10">Laddar jobb från Supabase...</p>
     </main>
+  </div>
+
+  <!-- Modal för Personligt brev & Anpassat CV -->
+  <div id="draftModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-[#1a2124] border border-white/15 rounded-2xl max-w-3xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+      <!-- Modal-header -->
+      <div class="p-5 border-b border-white/10 flex items-start justify-between gap-4">
+        <div>
+          <p class="text-xs font-semibold uppercase tracking-wider text-[#74d678]">AI-anpassad ansökan</p>
+          <h3 id="modalTitle" class="text-lg sm:text-xl font-bold text-white mt-0.5"></h3>
+          <p id="modalSubtitle" class="text-sm text-slate-400"></p>
+        </div>
+        <button id="closeModalBtn" type="button" class="text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-white/10 transition">
+          ✕
+        </button>
+      </div>
+
+      <!-- Flikar -->
+      <div class="px-5 pt-4 flex gap-2 border-b border-white/10">
+        <button id="tabLetter" type="button" class="px-4 py-2.5 text-xs font-bold uppercase tracking-wider border-b-2 border-[#74d678] text-[#74d678] transition">
+          Personligt brev
+        </button>
+        <button id="tabCv" type="button" class="px-4 py-2.5 text-xs font-bold uppercase tracking-wider border-b-2 border-transparent text-slate-400 hover:text-white transition">
+          Anpassat CV
+        </button>
+      </div>
+
+      <!-- Textområde -->
+      <div class="p-5 flex-1 overflow-y-auto">
+        <p id="modalHint" class="text-xs text-slate-400 mb-2">
+          Du kan redigera texten fritt nedan och spara den direkt till din panel.
+        </p>
+        <textarea id="letterInput" rows="14" placeholder="Inget personligt brev genererat ännu (skapas automatiskt på natten för betyg 4–5)..."
+                  class="w-full p-4 text-sm leading-relaxed bg-[#121618] text-slate-100 border border-white/15 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#74d678]"></textarea>
+        <textarea id="cvInput" rows="14" placeholder="Ingen CV-anpassning genererad ännu (skapas automatiskt på natten för betyg 4–5)..."
+                  class="hidden w-full p-4 text-sm leading-relaxed bg-[#121618] text-slate-100 border border-white/15 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#74d678]"></textarea>
+      </div>
+
+      <!-- Modal-knappar -->
+      <div class="p-4 sm:p-5 border-t border-white/10 bg-[#14191c] flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap gap-2">
+          <button id="copyDraftBtn" type="button" class="px-4 py-2 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-bold uppercase tracking-wider transition">
+            Kopiera text
+          </button>
+          <button id="printDraftBtn" type="button" class="px-4 py-2 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-bold uppercase tracking-wider transition">
+            Skriv ut / PDF
+          </button>
+        </div>
+        <button id="saveDraftBtn" type="button" class="px-5 py-2.5 rounded-full bg-[#74d678] hover:bg-[#62c666] text-[#111814] text-xs font-bold uppercase tracking-wider transition">
+          Spara ändringar
+        </button>
+      </div>
+    </div>
   </div>
 
   <script>
@@ -179,6 +229,8 @@
     const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
     let allJobs = [];
+    let activeModalJobId = null;
+    let activeModalTab = "letter";
     const statusOptions = ["Ny", "Ska söka", "Sökt", "Intervju", "Avslag"];
 
     function showMessage(text, isError = false) {
@@ -230,6 +282,43 @@
       document.getElementById("jobsContainer").scrollIntoView({ behavior: "smooth", block: "start" });
     }
 
+    function switchModalTab(tab) {
+      activeModalTab = tab;
+      const tabLetter = document.getElementById("tabLetter");
+      const tabCv = document.getElementById("tabCv");
+      const letterInput = document.getElementById("letterInput");
+      const cvInput = document.getElementById("cvInput");
+
+      if (tab === "letter") {
+        tabLetter.className = "px-4 py-2.5 text-xs font-bold uppercase tracking-wider border-b-2 border-[#74d678] text-[#74d678] transition";
+        tabCv.className = "px-4 py-2.5 text-xs font-bold uppercase tracking-wider border-b-2 border-transparent text-slate-400 hover:text-white transition";
+        letterInput.classList.remove("hidden");
+        cvInput.classList.add("hidden");
+      } else {
+        tabCv.className = "px-4 py-2.5 text-xs font-bold uppercase tracking-wider border-b-2 border-[#74d678] text-[#74d678] transition";
+        tabLetter.className = "px-4 py-2.5 text-xs font-bold uppercase tracking-wider border-b-2 border-transparent text-slate-400 hover:text-white transition";
+        cvInput.classList.remove("hidden");
+        letterInput.classList.add("hidden");
+      }
+    }
+
+    function openDraftModal(jobId) {
+      const job = allJobs.find(j => j.id === jobId);
+      if (!job) return;
+      activeModalJobId = jobId;
+      document.getElementById("modalTitle").textContent = job.titel;
+      document.getElementById("modalSubtitle").textContent = `${job.arbetsgivare} • ${job.ort}`;
+      document.getElementById("letterInput").value = job.personligt_brev || "";
+      document.getElementById("cvInput").value = job.cv_anpassning || "";
+      switchModalTab("letter");
+      document.getElementById("draftModal").classList.remove("hidden");
+    }
+
+    function closeDraftModal() {
+      document.getElementById("draftModal").classList.add("hidden");
+      activeModalJobId = null;
+    }
+
     async function loadJobs() {
       const container = document.getElementById("jobsContainer");
       container.innerHTML = '<p class="text-center text-slate-400 py-10">Laddar jobb...</p>';
@@ -272,12 +361,13 @@
       const { error } = await db.from("jobs").update(fields).eq("id", id);
       if (error) {
         showMessage("Kunde inte spara ändring: " + error.message, true);
-        return;
+        return false;
       }
       const idx = allJobs.findIndex(j => j.id === id);
       if (idx !== -1) allJobs[idx] = { ...allJobs[idx], ...fields };
       updateStats();
       showMessage("Sparat!");
+      return true;
     }
 
     function renderJobs() {
@@ -312,6 +402,10 @@
                             "bg-amber-500/20 text-amber-300 border border-amber-400/30";
         const currentStatus = job.status || "Ny";
         const deadline = job.sista_ansokningsdag ? `Sista ansökningsdag: ${escapeHtml(job.sista_ansokningsdag)}` : "Sista ansökningsdag saknas";
+        const hasDraft = Boolean((job.personligt_brev || "").trim() || (job.cv_anpassning || "").trim());
+        const draftBtnStyle = hasDraft
+          ? "bg-[#74d678]/15 hover:bg-[#74d678]/30 text-[#74d678] border border-[#74d678]/50"
+          : "bg-white/5 hover:bg-white/10 text-slate-300 border border-white/15";
 
         return `
           <article class="bg-[#1a2124] p-5 sm:p-6 rounded-xl border border-white/10 hover:border-[#74d678]/40 transition shadow-md">
@@ -326,10 +420,16 @@
                 <h2 class="text-lg sm:text-xl font-bold text-white">${escapeHtml(job.titel)}</h2>
                 <p class="text-sm font-medium text-[#74d678] mt-0.5">${escapeHtml(job.arbetsgivare)}</p>
               </div>
-              <a href="${escapeHtml(job.lank)}" target="_blank" rel="noopener noreferrer"
-                 class="inline-flex items-center justify-center px-5 py-2.5 rounded-full bg-white hover:bg-[#74d678] text-[#121618] text-xs font-bold uppercase tracking-wider transition shrink-0">
-                Öppna annons ↗
-              </a>
+              <div class="flex flex-wrap items-center gap-2 shrink-0">
+                <button type="button" data-id="${job.id}"
+                   class="draft-btn inline-flex items-center justify-center px-4 py-2.5 rounded-full text-xs font-bold uppercase tracking-wider transition ${draftBtnStyle}">
+                  ${hasDraft ? "✨ CV & Brev" : "Skriv CV & Brev"}
+                </button>
+                <a href="${escapeHtml(job.lank)}" target="_blank" rel="noopener noreferrer"
+                   class="inline-flex items-center justify-center px-5 py-2.5 rounded-full bg-white hover:bg-[#74d678] text-[#121618] text-xs font-bold uppercase tracking-wider transition">
+                  Öppna annons ↗
+                </a>
+              </div>
             </div>
 
             ${job.motivering ? `<p class="mt-4 text-sm text-slate-300 bg-[#121618] p-3.5 rounded-lg border border-white/5 leading-relaxed">${escapeHtml(job.motivering)}</p>` : ""}
@@ -351,6 +451,12 @@
         `;
       }).join("");
 
+      document.querySelectorAll(".draft-btn").forEach(btn => {
+        btn.addEventListener("click", (e) => {
+          openDraftModal(Number(e.currentTarget.dataset.id));
+        });
+      });
+
       document.querySelectorAll(".status-select").forEach(sel => {
         sel.addEventListener("change", (e) => {
           updateJobField(Number(e.target.dataset.id), { status: e.target.value });
@@ -363,6 +469,63 @@
         });
       });
     }
+
+    // Modal-händelser
+    document.getElementById("closeModalBtn").addEventListener("click", closeDraftModal);
+    document.getElementById("draftModal").addEventListener("click", (e) => {
+      if (e.target.id === "draftModal") closeDraftModal();
+    });
+    document.getElementById("tabLetter").addEventListener("click", () => switchModalTab("letter"));
+    document.getElementById("tabCv").addEventListener("click", () => switchModalTab("cv"));
+
+    document.getElementById("copyDraftBtn").addEventListener("click", async () => {
+      const text = activeModalTab === "letter"
+        ? document.getElementById("letterInput").value
+        : document.getElementById("cvInput").value;
+      await navigator.clipboard.writeText(text);
+      showMessage("Kopierat till urklipp!");
+    });
+
+    document.getElementById("printDraftBtn").addEventListener("click", () => {
+      const job = allJobs.find(j => j.id === activeModalJobId);
+      const heading = activeModalTab === "letter" ? "Personligt brev" : "Anpassat CV";
+      const text = activeModalTab === "letter"
+        ? document.getElementById("letterInput").value
+        : document.getElementById("cvInput").value;
+      const win = window.open("", "_blank");
+      win.document.write(`
+        <html>
+          <head>
+            <title>${escapeHtml(heading)} - ${escapeHtml(job ? job.titel : "")}</title>
+            <style>
+              body { font-family: Georgia, serif; max-width: 720px; margin: 40px auto; padding: 0 24px; color: #1e293b; line-height: 1.7; }
+              h1 { font-family: system-ui, sans-serif; font-size: 20px; margin-bottom: 4px; }
+              .meta { font-family: system-ui, sans-serif; font-size: 13px; color: #64748b; margin-bottom: 28px; }
+              .content { white-space: pre-wrap; font-size: 15px; }
+            </style>
+          </head>
+          <body>
+            <h1>${escapeHtml(heading)}: ${escapeHtml(job ? job.titel : "")}</h1>
+            <div class="meta">${escapeHtml(job ? job.arbetsgivare + " • " + job.ort : "")}</div>
+            <div class="content">${escapeHtml(text)}</div>
+          </body>
+        </html>
+      `);
+      win.document.close();
+      win.print();
+    });
+
+    document.getElementById("saveDraftBtn").addEventListener("click", async () => {
+      if (!activeModalJobId) return;
+      const ok = await updateJobField(activeModalJobId, {
+        personligt_brev: document.getElementById("letterInput").value,
+        cv_anpassning: document.getElementById("cvInput").value,
+      });
+      if (ok) {
+        renderJobs();
+        closeDraftModal();
+      }
+    });
 
     document.getElementById("cardTotal").addEventListener("click", () => applyCardFilter("total"));
     document.getElementById("cardNew").addEventListener("click", () => applyCardFilter("new"));
